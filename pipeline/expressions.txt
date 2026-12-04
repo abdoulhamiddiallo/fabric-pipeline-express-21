@@ -1,0 +1,90 @@
+EXPRESS 21 · BRUXELLES · TOUTES LES VALEURS À COLLER
+====================================================
+
+[Espace de travail]  Fabric_Pipeline_21
+[Lakehouse]          LH_Bruxelles
+[Entrepôt]           WH_Bruxelles
+[Pipeline]           PL_Bruxelles
+
+[Paramètre] nom : countries · type : Array · valeur par défaut
+["AT","BE","BG","CY","DE","EE","EL","ES","FI","FR","HR","IE","IT","LT","LU","LV","MT","NL","PT","SI","SK"]
+
+----- 1. GET EBA · Copier les données · HTTP · Binaire -----
+[Get EBA] Connexion HTTP : URL de base
+https://www.eba.europa.eu/
+[Get EBA] Nom de la connexion
+CN_EBA_WEB
+[Get EBA] URL relative
+sites/default/files/2026-06/88be2943-d1fe-424a-89d2-7943463859d5/DGSD%20data%20-%20public%20file%20-%202015-2025_0.xlsx
+[Get EBA] Destination : LH_Bruxelles · Fichiers · dossier / fichier
+eba
+dgs.xlsx
+
+----- 2. EACH SHEET · ForEach · Séquentiel : NON · Nombre de lots : 7 -----
+[Each sheet] Éléments (contenu dynamique)
+@pipeline().parameters.countries
+[Sheet to CSV] Source : LH_Bruxelles · Fichiers · eba/dgs.xlsx · Excel
+[Sheet to CSV] Nom de la feuille (contenu dynamique)
+@item()
+[Sheet to CSV] Plage
+B1:M140
+[Sheet to CSV] Première ligne comme en-tête : NON
+[Sheet to CSV] Destination : LH_Bruxelles · Fichiers · dossier
+dgs
+[Sheet to CSV] Nom du fichier (contenu dynamique)
+@concat(item(), '.csv')
+[Sheet to CSV] Format : Texte délimité · Première ligne comme en-tête : OUI
+
+----- 3. COUNT SHEETS · Obtenir les métadonnées -----
+[Count sheets] LH_Bruxelles · Fichiers · dossier
+dgs
+[Count sheets] Liste des champs : Éléments enfants (Child items)
+
+----- 4. ALL SHEETS · If Condition -----
+[All sheets] Expression
+@equals(length(activity('Count sheets').output.childItems), length(pipeline().parameters.countries))
+[Stop sheets] Échec (dans Faux) · Message (contenu dynamique)
+@concat('Feuilles CSV : ', string(length(activity('Count sheets').output.childItems)), ' sur ', string(length(pipeline().parameters.countries)))
+[Stop sheets] Code d'erreur
+DGS_SHEETS
+
+----- 5. LOAD DGS · Copier les données · Fichiers · caractère générique -----
+[Load DGS] Source : LH_Bruxelles · Fichiers · Chemin générique · dossier / fichier
+dgs
+*.csv
+[Load DGS] Format : Texte délimité · Première ligne comme en-tête : OUI
+[Load DGS] Colonnes supplémentaires · nom / valeur
+src
+$$FILEPATH
+[Load DGS] Destination : LH_Bruxelles · Tables · Remplacer
+dgs_raw
+
+----- 6. GET ECB · Copier les données · HTTP · CSV (en parallèle de Get EBA) -----
+[Get ECB] Connexion HTTP : URL de base (celle d'Express 20 convient)
+https://data-api.ecb.europa.eu/service/data/
+[Get ECB] URL relative (contenu dynamique)
+@concat('BSI/M.', replace(join(pipeline().parameters.countries, '+'), 'EL', 'GR'), '.N.A.L20.A.1.U2.2250+2240.Z01.E?format=csvdata&detail=dataonly&startPeriod=2015-12&endPeriod=2025-12')
+[Get ECB] Format : Texte délimité · Première ligne comme en-tête : OUI
+[Get ECB] Destination : LH_Bruxelles · Tables · Remplacer
+bsi_dep
+
+----- 7. SYNC LH · Actualiser le point de terminaison SQL · LH_Bruxelles -----
+
+----- 8. WHO PAYS · Script · WH_Bruxelles · Query : tout who_pays.sql -----
+
+----- 9. MAIL BRUSSELS · Office 365 Outlook -----
+[Mail Brussels] Objet (contenu dynamique)
+@activity('Who pays').output.resultSets[0].rows[0].subject
+[Mail Brussels] Corps (contenu dynamique, avec les accolades)
+@{activity('Who pays').output.resultSets[0].rows[0].html}
+
+----- PLAN B -----
+[Get EBA refuse le fichier] Téléchargez le fichier depuis la page EBA « Deposit Guarantee Schemes data »,
+déposez-le dans LH_Bruxelles · Fichiers · eba sous le nom dgs.xlsx, puis désactivez Get EBA.
+[Pas de « Colonnes supplémentaires »] Remplacez Load DGS par le notebook NB_Bruxelles_planB.ipynb.
+
+----- RÉSULTAT ATTENDU -----
+Objet : Garantie des dépôts 2025 : FR, 5,06 € dans le fonds pour 1 000 € couverts
+Au 31/12/2025, les fonds de garantie des dépôts des 21 pays de la zone euro détiennent 66,4 Md€ pour 7924 Md€ de dépôts couverts : 8,39 € pour 1 000 €. L'objectif européen est de 8 €.
+Le plus mince : FR, 5,06 €. Le plus épais : LV, 24,44 €. Sous l'objectif : FR 5,06 € · AT 7,61 € · IE 7,96 €.
+Les dépôts couverts représentent 58,1 % des dépôts des ménages et des entreprises (BCE).
